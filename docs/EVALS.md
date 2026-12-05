@@ -30,7 +30,9 @@ and whether the agent's **prompt or settings changed** or the **model changed** 
 
 ## Writing your own questions
 
-One file per agent: `agents/eval_cases/<agent-name>.yaml`. Starter sets ship for `qa-agent`, `comms-agent` and `writing-agent`.
+One file per agent: `agents/eval_cases/<agent-name>.yaml`. Sets of 10 questions ship for `qa-agent`, `comms-agent`, `writing-agent` and `client-manager-agent`.
+
+**Agents that call `list_memory` first** (comms, client-manager): an eval gives them no tools, so without help they print the tool call and never answer. Start those prompts with `(Test mode: no tools are available and workspace memory is empty. Everything you need is in this message. Do not call any tools.)` and put every fact in the question.
 
 ```yaml
 agent: qa-agent
