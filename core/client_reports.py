@@ -167,6 +167,17 @@ def gather(namespace: str, start: str, end: str) -> dict:
     }
 
 
+def _facts(namespace: str, per: dict) -> dict:
+    """The report's facts, plus the estimated-time-saved lines when PROOF_OF_VALUE is on and set up for this client. The extra part can never break a report."""
+    facts = gather(namespace, per["start"], per["end"])
+    try:
+        from core import proof_of_value
+        facts["value"] = proof_of_value.section(namespace, per)
+    except Exception:
+        logger.exception("Proof of value: skipped for %s", namespace)
+    return facts
+
+
 def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
@@ -193,6 +204,8 @@ def render(display_name: str, label: str, facts: dict) -> tuple[str, str] | None
         lines.append("Scheduled routines:")
         lines += [f"  - {w['workflow']}: ran {_plural(w['ok'], 'time', 'times')}" for w in facts["workflows"] if w["ok"]]
         lines.append("")
+    if facts.get("value"):                       # proof of value (core/proof_of_value.py): only present when that switch is on and set up for this client
+        lines += facts["value"] + [""]
     if unfinished:
         lines += [f"{_plural(unfinished, 'task', 'tasks')} did not finish and {'is' if unfinished == 1 else 'are'} being looked at.", ""]
     lines.append("If you have questions about any of this, please get in touch.")
@@ -217,7 +230,7 @@ def preview(namespace: str) -> dict:
     """What the next report would say, without saving or queueing anything."""
     s = get_settings(namespace)
     per = period_for(s["frequency"])
-    out = render(_display(namespace), per["label"], gather(namespace, per["start"], per["end"]))
+    out = render(_display(namespace), per["label"], _facts(namespace, per))
     return {"namespace": namespace, "period": per["label"], "recipient": s["recipient"],
             "subject": out[0] if out else "", "body": out[1] if out else "", "nothing_to_report": out is None}
 
@@ -244,7 +257,7 @@ def queue(namespace: str, created_by: str, automatic: bool = False) -> dict:
         raise ReportError("Already handled for this period", 409)
     if _exists(namespace, per["start"], per["end"], _OPEN):
         raise ReportError("A report for this period is already waiting for approval or was sent", 409)
-    out = render(_display(namespace), per["label"], gather(namespace, per["start"], per["end"]))
+    out = render(_display(namespace), per["label"], _facts(namespace, per))
     rid = new_id()
     base = (rid, namespace, per["start"], per["end"], s["recipient"], created_by[:80])
     if out is None:
