@@ -560,6 +560,29 @@ def _render_client_reports(api_get, api_post, role: str) -> None:
                 st.info(res.get("note") or "Nothing to report for that period.")
             else:
                 st.error("Could not draft it. Set a recipient first, or a report for this period may already be waiting or sent.")
+    if data.get("value_enabled"):
+        v = api_get(f"/client-reports/{q}/value", timeout=20)
+        if isinstance(v, dict) and "minutes_per_task" in v:
+            st.markdown("**Estimated time saved (shown in this client's report)**")
+            st.caption("An estimate, never a measurement: finished tasks and routine runs are multiplied by the minutes you set here, and the report says so. "
+                       "Leave the hourly rate at 0 to show hours only.")
+            if role == "admin":
+                with st.form("cr_value_form"):
+                    von = st.checkbox("Add an estimated time saved section to this client's report", value=bool(v["enabled"]))
+                    mt = st.number_input("Minutes a person would spend on one finished task", min_value=0, max_value=480, value=int(v["minutes_per_task"]), step=5)
+                    mr = st.number_input("Minutes a person would spend on one routine run", min_value=0, max_value=480, value=int(v["minutes_per_routine"]), step=5)
+                    rate = st.number_input("Hourly rate (0 = hours only, no money value)", min_value=0, max_value=10000, value=int(v["hourly_rate"]), step=5)
+                    cur_code = st.text_input("Currency (3 letters)", value=v["currency"], max_chars=3)
+                    if st.form_submit_button("Save estimate settings"):
+                        res = api_post(f"/client-reports/{q}/value", {"enabled": von, "minutes_per_task": int(mt), "minutes_per_routine": int(mr),
+                                                                       "hourly_rate": int(rate), "currency": cur_code.strip().upper()}, timeout=20, method="PUT")
+                        if res:
+                            st.success("Saved. Use Preview to see it in the report.")
+                        else:
+                            st.error("Could not save it. Check the numbers and that the currency is three letters.")
+            else:
+                st.text(f"{'On' if v['enabled'] else 'Off'}: {v['minutes_per_task']} min per task, {v['minutes_per_routine']} min per routine run, "
+                        f"rate {v['hourly_rate']} {v['currency']}")
     reps = (api_get(f"/client-reports?namespace={q}&limit=15", timeout=20) or {}).get("reports") or []
     if reps:
         st.caption("Recent drafts")
