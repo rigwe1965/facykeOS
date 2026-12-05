@@ -37,11 +37,11 @@ You deliver AI for more than one client. You need to keep one client's data and 
 | Agency Partner | **€49/month**, includes 5 active clients, +€9 per extra active client (or €490/year) | Agencies: priority support, maintained build playbook, upgrade notes, agent packs |
 | Business (done-for-you) | **€790** setup + optional €79/month support | A business that wants it running without touching a terminal |
 
-The first 3 design partners get 3 months of Agency Partner free, plus setup help on one real client. Model API costs go straight to Anthropic.
+The first 3 design partners join a six-week paid pilot (EUR 790 fixed, set up together on one real client, with Agency Partner included for the six weeks). Model API costs go straight to Anthropic.
 
 ## How to start
 1. A 20-minute call: tell us how you run AI for clients today.
 2. See a demo with sample data (never real client data).
-3. Optional: become a design partner and trial it on one real client.
+3. Optional: become a design partner in a six-week paid pilot on one real client.
 
 **Contact:** info@facyke.com · Source: https://github.com/rigwe1965/facykeOS
