@@ -280,13 +280,13 @@ def stream_agent(agent_name: str):
                                     tokens_in, tokens_out, duration_ms, run_id)
                     if save_output and _clean_text.strip():
                         from agents.executor import _save_output as _do_save
-                        from datetime import datetime, timezone
+                        from outputs.titles import deliverable_title
                         import threading as _threading
                         _threading.Thread(
                             target=_do_save,
                             args=(
                                 namespace, run_id, None,
-                                f"{agent.name} — {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
+                                deliverable_title(_clean_text, agent.name),
                                 _clean_text, agent.name,
                             ),
                             daemon=True,

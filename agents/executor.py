@@ -17,13 +17,13 @@ import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 from typing import Generator, Optional
 
 from core.config import get_settings
 from core.database import get_db
 from core.utils import new_id, utcnow_str
 from memory import engine as memory_engine
+from outputs.titles import deliverable_title
 
 logger = logging.getLogger("claudeos.agents.executor")
 
@@ -192,7 +192,7 @@ def execute(
                 namespace=namespace,
                 agent_run_id=run_id,
                 workflow_run_id=workflow_run_id,
-                title=f"{agent_name} — {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
+                title=deliverable_title(output_text, agent_name),
                 content=output_text,
                 agent_name=agent_name,
             )

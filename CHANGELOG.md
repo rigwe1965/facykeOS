@@ -7,6 +7,7 @@ All notable changes to ClaudeOS / FacykeOS. Follows [Keep a Changelog](https://k
 ## [Unreleased]
 
 ### Changed
+- **Readable names for saved deliverables.** An auto-saved answer is named after its email subject or heading instead of `agent — date time`; without one it is the agent and the date. The name never comes from your instruction to the agent. Existing outputs keep their names. See `outputs/titles.py`.
 - **Time zone now follows where you are.** `SCHEDULER_TIMEZONE` defaults to `auto`: FacykeOS uses the time zone of the computer it runs on, and re-checks every 15 minutes, so scheduled workflows, the nightly backup, the Cortex digest and reminders move with you when you travel (a fixed IANA name still pins it). If the zone cannot be detected the answer is UTC, never a guessed country. The four seeded workflows (morning briefing, memory curation, client report, QA sweep) were pinned to `Africa/Lagos` (UTC+1 all year, an hour off in a German summer and ignoring `SCHEDULER_TIMEZONE`); the pin is removed from the files and, by migration 036, from those four rows only where it still says `Africa/Lagos`. A workflow that names its own zone keeps it; `timezone: auto` in a schedule means "follow the computer". `.env.example` no longer ships `Africa/Lagos`, the workflow-builder agent no longer writes WAT schedules, and `GET /api/v1/system/status` (admin, operator) shows the zone in use and where it came from. Servers and containers usually run in UTC: set `SCHEDULER_TIMEZONE` there if jobs should follow a local clock. See `core/tz.py`.
 
 ### Added
