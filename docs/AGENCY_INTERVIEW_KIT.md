@@ -43,8 +43,8 @@ Do **not** describe FacykeOS until the end. Then show the demo (the client-facin
 | # | Date | Company type | Clients served | Score /10 | Strongest quote | Objection | Next step |
 |---|---|---|---|---|---|---|---|
 
-## Design-partner offer
-Free setup and support for 3 months on one real client, in return for: weekly 20-minute feedback, permission to learn from usage (never client data), and a testimonial if it works. No exclusivity.
+## Design-partner offer (paid pilot)
+Six-week pilot on one real client: EUR 790 fixed, installed together on the partner's server, two or three success measures agreed on day one, a 30-minute check-in each week, permission to learn from usage (never client data), and a testimonial if it works. Then Agency Partner (EUR 49/month incl. 5 active clients) or stop. No exclusivity. A free pilot does not count as demand.
 
 ## What to measure
 Top 3 pains in their own words; price they named; which of these they asked for first: reporting, model choice (OpenAI/local), integrations, approvals; any blocker (Windows, Streamlit look, hosting).
