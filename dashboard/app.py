@@ -34,12 +34,13 @@ _FLASK_PORT = os.environ.get("FLASK_PORT", "5000")
 API_BASE = f"http://127.0.0.1:{_FLASK_PORT}/api/v1"
 logger = logging.getLogger("claudeos.dashboard")
 
-_SESSION_PARAM = "_s"  # URL query param key for session persistence
+_SESSION_PARAM = "_s"  # URL query param key for session persistence (when DASHBOARD_SESSION_COOKIE is off)
+from dashboard.components import session_cookie as _session_cookie
 
 
 def _restore_session_from_url() -> bool:
-    """On page refresh, restore session from URL session_key → Flask session store."""
-    sk = st.query_params.get(_SESSION_PARAM)
+    """On page refresh, restore the session from its key (address or cookie, see components/session_cookie.py) → Flask session store."""
+    sk, _where = _session_cookie.read_key()
     if not sk:
         return False
     try:
@@ -59,12 +60,11 @@ def _restore_session_from_url() -> bool:
             _page_from_url = st.query_params.get("page")
             if _page_from_url:
                 st.session_state["nav_page"] = _page_from_url
+            if _where == "url" and _session_cookie.enabled():
+                _session_cookie.remember(sk)  # an old ?_s= address: move the key into the cookie, out of the address
             return True
-        # Expired / invalid key — purge from URL so login page shows cleanly
-        try:
-            del st.query_params[_SESSION_PARAM]
-        except Exception:
-            pass
+        # Expired / invalid key — purge it so the login page shows cleanly
+        _session_cookie.forget()
     except Exception as e:
         logger.debug("Session restore failed: %s", e)
     return False
@@ -73,6 +73,7 @@ def _restore_session_from_url() -> bool:
 # ── Session restore (page refresh) ───────────────────────────────────────────
 if not st.session_state.get("jwt_token"):
     _restore_session_from_url()
+_session_cookie.flush()  # write a pending sign-in cookie change in the browser (DASHBOARD_SESSION_COOKIE); before any st.stop()
 
 # ── Auth gate ─────────────────────────────────────────────────────────────────
 if not st.session_state.get("jwt_token"):
@@ -482,18 +483,15 @@ if st.sidebar.button("Logout", use_container_width=True):
         )
     except Exception:
         pass
-    # Delete server-side session so the URL key becomes invalid
-    _sk = st.query_params.get(_SESSION_PARAM)
+    # Delete server-side session so the key (address or cookie) becomes invalid
+    _sk, _ = _session_cookie.read_key()
     if _sk:
         try:
             requests.delete(f"{API_BASE}/auth/session/{_sk}", timeout=2)
         except Exception:
             pass
-        try:
-            del st.query_params[_SESSION_PARAM]
-        except Exception:
-            pass
     st.session_state.clear()
+    _session_cookie.forget()  # after clear(): removes it from the address, and the cookie on the next run
     st.rerun()
 
 st.sidebar.markdown("---")
