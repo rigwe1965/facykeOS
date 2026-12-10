@@ -235,7 +235,8 @@ def _do_login(username: str, password: str) -> None:
                 timeout=3,
             )
             if _sr.ok:
-                st.query_params["_s"] = _sr.json()["session_key"]
+                from dashboard.components.session_cookie import remember
+                remember(_sr.json()["session_key"])  # in the address, or a cookie with DASHBOARD_SESSION_COOKIE
         except Exception:
             pass  # non-fatal — user just won't survive page refresh this session
         st.rerun()

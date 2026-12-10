@@ -44,6 +44,7 @@ Start: `.\scripts\start.ps1` (Flask + Streamlit, uses `.venv`), `.\scripts\start
 ## Auth & security
 - Every route needs `@require_auth` (JWT Bearer or X-API-Key). Public: `/api/v1/health` only; webhook trigger uses X-Webhook-Secret.
 - Roles: admin (all) · operator (all namespaces, no user mgmt) · client (own namespace) · viewer (own namespace, read-only) · staff (assigned tickets only).
+- Dashboard sign-in survives a reload through a session key (`/auth/session`). By default it sits in the address (`?_s=`), visible on a shared screen; `DASHBOARD_SESSION_COOKIE=true` keeps it in a `fos_session` cookie instead (`dashboard/components/session_cookie.py`, off by default; call `flush()` before any `st.stop()`).
 - Access token 60 min; refresh token stored as SHA-256 hash, never logged or returned after issue. Intended session window 24 h — DB default is currently 7 days (audit L-3).
 - Passwords: bcrypt 12 rounds, min 10 chars, upper+lower+digit. 5 failed logins → 15-min lock (system_config). `must_change_password` forces change. Username lookup is `LOWER()`.
 - Client one-per-namespace (app layer). `effective_namespace()` enforces client scoping — never trust a client-supplied namespace (falls back to `requested` if `g.user_namespace` is null).
