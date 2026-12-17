@@ -1,0 +1,149 @@
+"""Two-step sign-in: a code from an authenticator app (TOTP, RFC 6238) after the password. Off unless TWO_STEP_SIGNIN=true.
+
+An admin turns it on for their own account. The shared secret is stored encrypted with a key derived from
+CLAUDEOS_SECRET_KEY, so a copy of the database alone does not give it away. Ten one-time backup codes cover a lost phone.
+API keys are not sign-ins and are not affected. See docs/TWO_STEP_SIGNIN.md.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import os
+import secrets
+import struct
+import time
+from typing import Optional
+from urllib.parse import quote
+
+from cryptography.fernet import Fernet, InvalidToken
+
+from core.database import get_db
+
+PERIOD = 30
+DIGITS = 6
+BACKUP_CODES = 10
+
+
+def enabled() -> bool:
+    return os.environ.get("TWO_STEP_SIGNIN", "false").strip().lower() in ("1", "true", "yes", "on")
+
+
+# ── Codes ─────────────────────────────────────────────────────────────────────
+
+def new_secret() -> str:
+    return base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
+
+
+def code_at(secret: str, step: int) -> str:
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    digest = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+    offset = digest[-1] & 15
+    number = struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF
+    return str(number % 10 ** DIGITS).zfill(DIGITS)
+
+
+def _matching_step(secret: str, code: str, after: int) -> Optional[int]:
+    """The time step this code belongs to (one step of clock drift either way), or None. Steps up to `after` were used."""
+    if len(code) != DIGITS or not (code.isascii() and code.isdigit()):
+        return None
+    now = int(time.time()) // PERIOD
+    for step in (now, now - 1, now + 1):
+        if step > after and hmac.compare_digest(code_at(secret, step), code):
+            return step
+    return None
+
+
+def otpauth_uri(secret: str, username: str) -> str:
+    return f"otpauth://totp/FacykeOS:{quote(username, safe='')}?secret={secret}&issuer=FacykeOS&digits={DIGITS}&period={PERIOD}"
+
+
+# ── Storage ───────────────────────────────────────────────────────────────────
+
+def _cipher() -> Fernet:
+    from core.config import get_settings
+    key = hashlib.sha256(b"two-step-signin:" + get_settings().CLAUDEOS_SECRET_KEY.encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(key))
+
+
+def _unseal(stored: Optional[str]) -> Optional[str]:
+    """None when there is nothing, or when CLAUDEOS_SECRET_KEY changed since it was saved (backup codes still work then)."""
+    if not stored:
+        return None
+    try:
+        return _cipher().decrypt(stored.encode()).decode()
+    except InvalidToken:
+        return None
+
+
+def _hash_backup(code: str) -> str:
+    return hashlib.sha256(code.replace("-", "").lower().encode()).hexdigest()
+
+
+def is_on(user_id: str) -> bool:
+    with get_db() as conn:
+        row = conn.execute("SELECT secret FROM user_two_step WHERE user_id = ?", (user_id,)).fetchone()
+    return bool(row and row["secret"])
+
+
+def backup_codes_left(user_id: str) -> int:
+    with get_db() as conn:
+        return conn.execute("SELECT COUNT(*) FROM user_backup_codes WHERE user_id = ?", (user_id,)).fetchone()[0]
+
+
+def start(user_id: str) -> str:
+    """Save a new secret as pending and return it. Nothing changes at sign-in until confirm() succeeds."""
+    secret = new_secret()
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO user_two_step(user_id, pending_secret) VALUES (?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET pending_secret = excluded.pending_secret",
+            (user_id, _cipher().encrypt(secret.encode()).decode()),
+        )
+    return secret
+
+
+def confirm(user_id: str, code: str) -> Optional[list[str]]:
+    """Turn two-step sign-in on if the code matches the pending secret. Returns the backup codes, once."""
+    with get_db() as conn:
+        row = conn.execute("SELECT pending_secret FROM user_two_step WHERE user_id = ?", (user_id,)).fetchone()
+    pending = _unseal(row["pending_secret"]) if row else None
+    step = _matching_step(pending, code.replace(" ", ""), 0) if pending else None
+    if step is None:
+        return None
+    codes = [f"{secrets.token_hex(3)}-{secrets.token_hex(3)}" for _ in range(BACKUP_CODES)]
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE user_two_step SET secret = pending_secret, pending_secret = NULL, last_step = ?, "
+            "enabled_at = CURRENT_TIMESTAMP WHERE user_id = ?", (step, user_id),
+        )
+        conn.execute("DELETE FROM user_backup_codes WHERE user_id = ?", (user_id,))
+        conn.executemany("INSERT INTO user_backup_codes(user_id, code_hash) VALUES (?, ?)",
+                         [(user_id, _hash_backup(c)) for c in codes])
+    return codes
+
+
+def verify(user_id: str, code: str) -> Optional[str]:
+    """"app" or "backup" when the code is good (and now used up), else None."""
+    code = code.replace(" ", "")
+    with get_db() as conn:
+        row = conn.execute("SELECT secret, last_step FROM user_two_step WHERE user_id = ?", (user_id,)).fetchone()
+    if not row or not row["secret"]:
+        return None
+    secret = _unseal(row["secret"])
+    step = _matching_step(secret, code, row["last_step"]) if secret else None
+    with get_db() as conn:
+        if step is not None:
+            # The condition makes a code single-use even when two sign-ins arrive at the same moment.
+            used = conn.execute("UPDATE user_two_step SET last_step = ? WHERE user_id = ? AND last_step < ?",
+                                (step, user_id, step))
+            return "app" if used.rowcount else None
+        used = conn.execute("DELETE FROM user_backup_codes WHERE user_id = ? AND code_hash = ?",
+                            (user_id, _hash_backup(code)))
+        return "backup" if used.rowcount else None
+
+
+def disable(user_id: str) -> None:
+    with get_db() as conn:
+        conn.execute("DELETE FROM user_two_step WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM user_backup_codes WHERE user_id = ?", (user_id,))

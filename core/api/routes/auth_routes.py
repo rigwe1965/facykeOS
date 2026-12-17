@@ -8,6 +8,7 @@ import time
 
 from flask import Blueprint, jsonify, request
 
+from core import two_step
 from core.api.limiter import limiter
 from core.auth import (
     audit_log, check_lockout, clear_failed_attempts, constant_time_dummy_check,
@@ -62,6 +63,19 @@ def login():
         if password_ok and remaining is not None:
             return jsonify({"error": "Account locked", "retry_after_seconds": remaining}), 423
         return jsonify({"error": "Invalid username or password"}), 401
+
+    # Second step, only after a correct password. Failed attempts are cleared only once both steps pass,
+    # so guessing codes runs into the same lockout as guessing passwords.
+    if two_step.enabled() and two_step.is_on(user["id"]):
+        code = str(body.get("code") or "").strip()
+        if not code:
+            return jsonify({"error": "Authentication code required", "two_step_required": True}), 401
+        method = two_step.verify(user["id"], code)
+        if not method:
+            record_failed_attempt(user["id"])
+            return jsonify({"error": "Invalid authentication code", "two_step_required": True}), 401
+        if method == "backup":
+            audit_log("two_step_backup_code_used", user_id=user["id"], username=username, ip=_ip(), ua=_ua())
 
     clear_failed_attempts(user["id"])
     audit_log("login_success", user_id=user["id"], username=username, ip=_ip(), ua=_ua(), namespace=user.get("namespace"))

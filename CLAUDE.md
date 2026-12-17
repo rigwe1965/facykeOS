@@ -47,6 +47,7 @@ Start: `.\scripts\start.ps1` (Flask + Streamlit, uses `.venv`), `.\scripts\start
 - Dashboard sign-in survives a reload through a session key (`/auth/session`). By default it sits in the address (`?_s=`), visible on a shared screen; `DASHBOARD_SESSION_COOKIE=true` keeps it in a `fos_session` cookie instead (`dashboard/components/session_cookie.py`, off by default; call `flush()` before any `st.stop()`).
 - Access token 60 min; refresh token stored as SHA-256 hash, never logged or returned after issue. Intended session window 24 h — DB default is currently 7 days (audit L-3).
 - Passwords: bcrypt 12 rounds, min 10 chars, upper+lower+digit. 5 failed logins → 15-min lock (system_config). `must_change_password` forces change. Username lookup is `LOWER()`.
+- Two-step sign-in (`core/two_step.py`, `TWO_STEP_SIGNIN`, off by default): admins only, TOTP + backup codes, checked in `/auth/login` after the password; see `docs/TWO_STEP_SIGNIN.md`.
 - Client one-per-namespace (app layer). `effective_namespace()` enforces client scoping — never trust a client-supplied namespace (falls back to `requested` if `g.user_namespace` is null).
 - Credential purpose is server-controlled (`token_purpose`); password-reset tokens are excluded from `validate_refresh_token`. User-Agent is metadata only.
 - Vault paths: `_validate_filename()` + `Path.resolve()` comparison. Soft-delete via `deleted_at` on `agent_runs` and `outputs` (list/search/stats filter it; `include_deleted=True` on `dispatcher.list_runs`).

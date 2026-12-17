@@ -65,6 +65,7 @@ def create_app() -> Flask:
 
     # Auth + Admin blueprints
     from core.api.routes.auth_routes import auth_bp
+    from core.api.routes.two_step import two_step_bp
     from core.api.routes.admin_routes import admin_bp
     from core.api.routes.skills import skills_bp
     from core.api.routes.approvals import approvals_bp
@@ -73,6 +74,7 @@ def create_app() -> Flask:
     from core.api.routes.evals import evals_bp
     from core.api.routes.client_reports import client_reports_bp
     app.register_blueprint(auth_bp)
+    app.register_blueprint(two_step_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(skills_bp)
     app.register_blueprint(approvals_bp)

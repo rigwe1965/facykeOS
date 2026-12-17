@@ -117,9 +117,13 @@ section[data-testid="stVerticalBlock"] > div:last-child {{
                 with st.form("login_form", border=False):
                     username = st.text_input("Username", key="li_username", placeholder="your username")
                     password = st.text_input("Password", type="password", key="li_password")
+                    code = ""
+                    if st.session_state.get("_needs_code"):
+                        st.info("Enter the 6-digit code from your authenticator app, or a backup code.")
+                        code = st.text_input("Authentication code", key="li_code")
                     st.markdown("<div style='height:4px'></div>", unsafe_allow_html=True)
                     if st.form_submit_button("Sign In", type="primary", use_container_width=True):
-                        _do_login(username.strip(), password)
+                        _do_login(username.strip(), password, code.strip())
 
             with tab_register:
                 st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
@@ -192,21 +196,26 @@ def _do_reset_password(token: str, new_pw: str, new_pw2: str) -> None:
         st.error("Cannot reach API server.")
 
 
-def _do_login(username: str, password: str) -> None:
+def _do_login(username: str, password: str, code: str = "") -> None:
     if not username or not password:
         st.warning("Enter username and password.")
         return
     try:
         r = requests.post(
             f"{_API_BASE}/auth/login",
-            json={"username": username, "password": password},
+            json={"username": username, "password": password, **({"code": code} if code else {})},
             timeout=5,
         )
     except Exception:
         st.error("Cannot reach API server. Is it running?")
         return
 
-    if r.status_code == 401:
+    if r.status_code == 401 and r.json().get("two_step_required"):
+        if not st.session_state.get("_needs_code"):
+            st.session_state["_needs_code"] = True
+            st.rerun()
+        st.error("That code is not valid." if code else "Enter your authentication code.")
+    elif r.status_code == 401:
         st.error("Invalid username or password.")
     elif r.status_code == 423:
         secs = r.json().get("retry_after_seconds", 900)
@@ -218,6 +227,7 @@ def _do_login(username: str, password: str) -> None:
     elif r.ok:
         data = r.json()
         user = data["user"]
+        st.session_state.pop("_needs_code", None)
         st.session_state["jwt_token"]           = data["access_token"]
         st.session_state["refresh_token"]       = data["refresh_token"]
         st.session_state["user_id"]             = user["id"]

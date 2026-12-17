@@ -492,6 +492,9 @@ def _render_security(api_get, api_post):
         else:
             st.error("Save failed.")
 
+    from dashboard.components.two_step import render_two_step
+    render_two_step(_API_BASE, _auth_headers)
+
 
 # ── Namespace Branding ────────────────────────────────────────────────────────
 
