@@ -18,6 +18,9 @@ class Settings(BaseSettings):
 
     # Claude API
     ANTHROPIC_API_KEY: str = ""
+    # Where model requests go: blank = Anthropic's API, "vertex-eu" = Google Vertex AI, EU only (see core/llm_provider.py)
+    MODEL_PROVIDER: str = ""
+    VERTEX_PROJECT_ID: str = ""  # Google Cloud project for vertex-eu
     # Model overrides — blank = latest (see core/models.py)
     CLAUDE_MODEL: str = ""
     CLAUDE_FAST_MODEL: str = ""
@@ -84,7 +87,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def warn_missing_keys(self) -> "Settings":
-        if not self.ANTHROPIC_API_KEY:
+        if not self.ANTHROPIC_API_KEY and self.MODEL_PROVIDER.strip().lower() != "vertex-eu":
             _log.warning("ANTHROPIC_API_KEY is not set — all agent runs will fail with 401")
         if not self.CLAUDE_MEMORY_PATH:
             _log.debug("CLAUDE_MEMORY_PATH not set — /memory/import endpoint disabled")

@@ -15,8 +15,10 @@ def create_app() -> Flask:
     settings = get_settings()
 
     # C3: Fail fast on missing critical config — don't start with broken credentials
-    if not settings.ANTHROPIC_API_KEY:
-        raise RuntimeError("ANTHROPIC_API_KEY missing from .env — server cannot start")
+    from core.llm_provider import missing_setting
+    missing = missing_setting()
+    if missing:
+        raise RuntimeError(f"{missing} missing from .env — server cannot start")
     if not settings.CLAUDEOS_SECRET_KEY:
         raise RuntimeError("CLAUDEOS_SECRET_KEY missing from .env — server cannot start")
 

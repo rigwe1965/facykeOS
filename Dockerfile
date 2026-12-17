@@ -15,7 +15,9 @@ COPY . .
 COPY --chmod=755 <<'SH' /usr/local/bin/facykeos-run
 #!/bin/bash
 set -e
-for v in CLAUDEOS_SECRET_KEY ANTHROPIC_API_KEY; do
+needed=ANTHROPIC_API_KEY
+[ "${MODEL_PROVIDER:-}" = "vertex-eu" ] && needed=VERTEX_PROJECT_ID
+for v in CLAUDEOS_SECRET_KEY $needed; do
   eval "val=\${$v:-}"
   [ -n "$val" ] || { echo "$v is empty: set it in .env (see .env.example)" >&2; exit 1; }
 done
