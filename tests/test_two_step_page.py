@@ -34,3 +34,23 @@ def test_code_field_appears_and_is_sent(monkeypatch):
     at.button[0].click().run()
     assert sent[1] == {"username": "admin", "password": "Admin1234!", "code": "123456"}
     assert [e.value for e in at.error] == ["That code is not valid."]
+
+
+def _codes_page():
+    import streamlit as st
+
+    from dashboard.components.two_step import render_codes_after_sign_out
+
+    if render_codes_after_sign_out():
+        st.stop()
+    st.write("past the codes")
+
+
+def test_backup_codes_stay_on_screen_until_saved():
+    at = AppTest.from_function(_codes_page, default_timeout=30)
+    at.session_state["_two_step_codes_signed_out"] = ["aaaaaa-bbbbbb", "cccccc-dddddd"]
+    at.run()
+    assert at.code[0].value == "aaaaaa-bbbbbb\ncccccc-dddddd"
+    assert at.run().code, "they survive another rerun"
+    at.button(key="ts_saved_signed_out").click().run()
+    assert "_two_step_codes_signed_out" not in at.session_state

@@ -82,7 +82,11 @@ def confirm():
     user = get_user_by_id(g.user_id)
     if check_lockout(user) is not None:
         return jsonify({"error": "Account locked"}), 423
-    confirmed = two_step.confirm(user["id"], str(body.get("code") or ""), g.token_generation)
+    try:
+        confirmed = two_step.confirm(user["id"], str(body.get("code") or ""), g.token_generation)
+    except two_step.Superseded:
+        # Not a wrong code, so it does not count towards the lockout.
+        return jsonify({"error": "Your session or set-up changed meanwhile. Sign in again, then start over."}), 409
     if confirmed is None:
         record_failed_attempt(user["id"])
         return jsonify({"error": "That code does not match. Check the clock on your phone and try the next code."}), 400
@@ -116,7 +120,7 @@ def disable():
     if not two_step.verify(user["id"], str(body.get("code") or "")):
         record_failed_attempt(user["id"])
         return jsonify({"error": "That code is not valid"}), 400
-    if not enrolled or not two_step.disable(user["id"], only=enrolled):
+    if not enrolled or not two_step.disable(user["id"], only=enrolled, generation=g.token_generation):
         return jsonify({"error": "Two-step sign-in was changed meanwhile. Reload the page."}), 409
     _audit("two_step_disabled")
     return jsonify({"enabled": False})

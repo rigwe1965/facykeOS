@@ -104,11 +104,16 @@ def start(user_id: str) -> str:
     return secret
 
 
+class Superseded(Exception):
+    """The request was overtaken: its session was revoked, or the set-up changed, while it was running."""
+
+
 def confirm(user_id: str, code: str, generation: int) -> Optional[tuple[list[str], int]]:
     """Turn two-step sign-in on if the code matches the pending secret, and end every session, in one transaction.
 
     `generation` is the token generation the caller was signed in with; if their access was revoked since, nothing happens.
-    Returns (backup codes, shown once; the new token generation), or None if nothing was turned on."""
+    Returns (backup codes, shown once; the new token generation), or None if the code is wrong. Raises Superseded when
+    the code was right but nothing may be turned on any more."""
     with get_db() as conn:
         row = conn.execute("SELECT pending_secret FROM user_two_step WHERE user_id = ?", (user_id,)).fetchone()
     pending = _unseal(row["pending_secret"]) if row else None
@@ -125,7 +130,7 @@ def confirm(user_id: str, code: str, generation: int) -> Optional[tuple[list[str
             (step, user_id, row["pending_secret"], user_id, generation),
         )
         if not turned_on.rowcount:
-            return None
+            raise Superseded()
         conn.execute("DELETE FROM user_backup_codes WHERE user_id = ?", (user_id,))
         conn.executemany("INSERT INTO user_backup_codes(user_id, code_hash) VALUES (?, ?)",
                          [(user_id, _hash_backup(c)) for c in codes])
@@ -162,12 +167,15 @@ def enrollment(user_id: str) -> Optional[str]:
     return row["secret"] if row else None
 
 
-def disable(user_id: str, only: Optional[str] = None) -> bool:
-    """Remove the set-up. With `only` (from enrollment()), a set-up made since then is left alone."""
+def disable(user_id: str, only: Optional[str] = None, generation: Optional[int] = None) -> bool:
+    """Remove the set-up. With `only` (from enrollment()), a set-up made since then is left alone; with `generation`,
+    nothing is removed if the caller's access was revoked since they were let in."""
     with get_db() as conn:
-        removed = conn.execute("DELETE FROM user_two_step WHERE user_id = ? AND (? IS NULL OR secret = ?)",
-                               (user_id, only, only))
-        if only is not None and not removed.rowcount:
+        removed = conn.execute(
+            "DELETE FROM user_two_step WHERE user_id = ? AND (? IS NULL OR secret = ?) "
+            "AND (? IS NULL OR EXISTS (SELECT 1 FROM users WHERE id = ? AND token_generation = ?))",
+            (user_id, only, only, generation, user_id, generation))
+        if (only is not None or generation is not None) and not removed.rowcount:
             return False
         conn.execute("DELETE FROM user_backup_codes WHERE user_id = ?", (user_id,))
     return True

@@ -5,6 +5,25 @@ import requests
 import streamlit as st
 
 
+_SIGNED_OUT_CODES = "_two_step_codes_signed_out"
+
+
+def render_codes_after_sign_out() -> bool:
+    """Backup codes to save when turning it on also ended this session. True while they are on screen.
+
+    The app calls this before anything that talks to the API: a 401 there clears the session, codes included."""
+    codes = st.session_state.get(_SIGNED_OUT_CODES)
+    if not codes:
+        return False
+    st.success("Two-step sign-in is on. Save these backup codes now: each works once, and they are not shown again.")
+    st.code("\n".join(codes))
+    st.info("Your session ended while it was being turned on, so you will need to sign in again.")
+    if st.button("I have saved them", key="ts_saved_signed_out"):
+        st.session_state.clear()
+        st.rerun()
+    return True
+
+
 def render_two_step(api_base: str, auth_headers) -> None:
     def call(method: str, path: str = "", body: dict | None = None):
         try:
@@ -61,10 +80,13 @@ def render_two_step(api_base: str, auth_headers) -> None:
     if st.button("Turn it on", type="primary", key="ts_confirm"):
         ok, data = call("POST", "/confirm", {"code": code.strip()})
         if ok:
-            if not data.get("sign_in_again"):
+            if data.get("sign_in_again"):
+                st.session_state.clear()
+                st.session_state[_SIGNED_OUT_CODES] = data["backup_codes"]
+            else:
                 _keep_signed_in(api_base, data)
-            st.session_state["_two_step_codes"] = data["backup_codes"]
-            st.session_state.pop("_two_step_setup", None)
+                st.session_state["_two_step_codes"] = data["backup_codes"]
+                st.session_state.pop("_two_step_setup", None)
             st.rerun()
         st.error(data.get("error", "Could not turn it on."))
 
