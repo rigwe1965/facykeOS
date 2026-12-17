@@ -12,7 +12,7 @@ For a plain-language summary to give a customer, see [CONNECTORS_EXPLAINER.md](C
 
 ## Set up (5 steps)
 
-1. Install the MCP SDK once: `pip install "mcp>=1,<2"`.
+1. Install the MCP SDK once: `pip install "mcp>=1.30,<2"` (older versions can leak OAuth secrets, CVE-2026-115563).
 2. Write `data/connectors.json` (this file is not committed; it may name paths and variables of your client):
 
 ```json
@@ -47,6 +47,40 @@ For a plain-language summary to give a customer, see [CONNECTORS_EXPLAINER.md](C
 | Results are data | Output is capped at 20,000 characters and labelled as external data, so text inside it is not treated as an instruction. This lowers prompt-injection risk; it cannot remove it, which is why a write always waits for a person. |
 | Logged | Each call logs server, tool, namespace, success and time. Inputs and outputs are not logged. |
 | Never crashes a run | A broken file, a missing SDK, a server that will not start or a timeout (`MCP_CALL_TIMEOUT_S`, default 30 s) becomes a plain "Tool error" the agent can read. A broken file disables all connectors. |
+
+## Remote servers (over HTTPS)
+
+Some products host their MCP server themselves instead of giving you a program to run. **Off by default:** set `MCP_CONNECTORS_REMOTE=true` as well as `MCP_CONNECTORS_ENABLED=true`.
+
+A remote entry has `url` instead of `command`, and signs in with a key header, or with OAuth client credentials:
+
+```json
+"psa": {
+  "url": "https://mcp.example.com/mcp",
+  "headers": { "X-Api-Key": "${ACME_PSA_KEY}" },
+  "namespaces": ["acme"],
+  "tools": { "search_tickets": "read" }
+},
+"rmm": {
+  "url": "https://rmm.example.com/mcp",
+  "oauth": { "issuer": "https://login.example.com", "client_id": "${RMM_CLIENT_ID}",
+             "client_secret": "${RMM_CLIENT_SECRET}", "scopes": "monitoring" },
+  "namespaces": ["acme"],
+  "tools": { "list_devices": "read" }
+}
+```
+
+The names of the headers, the `issuer` and the scopes come from the vendor's documentation. Then run `python scripts/check_connectors.py`.
+
+- Every rule below applies unchanged: allow-list, namespaces, approvals for writes, results treated as data.
+- `https` only (`http` only for a server on this computer), for the sign-in requests too. The address may not contain a password or `${...}`.
+- FacykeOS's own keys and passwords cannot be named in an entry. A variable with a line break or a space at an end is refused.
+- A waiting approval is tied to where it would go. If you change the connector's address, program, sign-in or a variable it uses, approving it fails: ask for the action again. A request that was already waiting when you upgraded cannot be approved for a remote connector.
+- **A failed write may still have happened.** If the vendor makes the change and the reply is lost, FacykeOS shows "Failed". Check in the vendor's product before asking again, or it may be done twice.
+- Only the headers you declare are sent. A `${NAME}` that is not set stops the call: nothing is sent empty. FacykeOS's own secrets are refused.
+- **What leaves your computer:** the tool's input goes to that server.
+- **Not supported:** signing in through a browser (OAuth authorization code). A vendor that only offers that cannot be connected yet.
+- No remote vendor has been tested live yet; the tests use a local stand-in.
 
 ## Writes and approvals
 
@@ -124,7 +158,7 @@ Use a **fine-grained** token limited to the one repository and to Issues, with a
 
 ## Limits of this version
 
-- stdio servers only (programs you run locally), not remote HTTP servers.
+- Remote servers: key headers and OAuth client credentials only, no browser sign-in.
 - Approvals are decided by an admin or operator, not by the client. By default nobody is told when one is waiting: check the Approvals page, or switch on the email notice (step 6 above).
 - A server starts for each call: simple and isolated, slower than a kept-open connection.
 - FacykeOS cannot judge whether a third-party MCP server is safe. Use servers you trust, pin their versions, and keep the
@@ -132,5 +166,5 @@ Use a **fine-grained** token limited to the one repository and to Issues, with a
 
 ## Settings
 
-`MCP_CONNECTORS_ENABLED` (default `false`), `MCP_CONNECTORS_FILE` (default `data/connectors.json`), `MCP_CALL_TIMEOUT_S`
+`MCP_CONNECTORS_ENABLED` (default `false`), `MCP_CONNECTORS_REMOTE` (default `false`), `MCP_CONNECTORS_FILE` (default `data/connectors.json`), `MCP_CALL_TIMEOUT_S`
 (default `30`, 1 to 120), `MCP_CONNECTOR_WRITES` (default `false`), `APPROVALS_TTL_H` (default `24`), `APPROVALS_MAX_PENDING` (default `25`), `APPROVALS_NOTIFY` (default `false`), `APPROVALS_NOTIFY_EMAIL` (default `NOTIFY_EMAIL`), `APPROVAL_EMAIL_LINKS` (default `false`), `APPROVAL_LINK_BASE_URL` (empty).

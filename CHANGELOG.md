@@ -7,6 +7,7 @@ All notable changes to ClaudeOS / FacykeOS. Follows [Keep a Changelog](https://k
 ## [Unreleased]
 
 ### Added
+- **Remote MCP connectors** (OFF by default, `MCP_CONNECTORS_REMOTE`, needs connectors on): the connectors file can name a server by `url` (https) with key headers or OAuth client credentials, under the same allow-list, per-client and approval rules as local ones. Browser sign-in is not supported, and no vendor has been tested live yet. The MCP SDK must now be 1.30 or newer (CVE-2026-115563). Also, for local connectors too: a waiting approval now fails if the connector it was for is changed (migration 041 adds one column). A request already waiting at upgrade cannot be approved for a remote connector. See `docs/CONNECTORS.md`.
 - **Two-step sign-in** (OFF by default, `TWO_STEP_SIGNIN`): an admin can require a code from an authenticator app for their own account, set up under Admin > Security, with ten one-time backup codes. A code works once, wrong codes count towards the account lockout, turning it on ends all other sessions, and the secret is stored encrypted. API keys are not affected. `scripts/reset_two_step.py` covers a lost phone. Migration 040 adds two tables, nothing existing is changed. New dependency: `cryptography`. See `docs/TWO_STEP_SIGNIN.md`.
 
 ### Changed
