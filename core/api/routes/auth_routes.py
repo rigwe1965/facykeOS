@@ -8,12 +8,13 @@ import time
 
 from flask import Blueprint, jsonify, request
 
+from core import two_step
 from core.api.limiter import limiter
 from core.auth import (
     audit_log, check_lockout, clear_failed_attempts, constant_time_dummy_check,
     create_access_token, create_refresh_token, create_user, effective_namespace,
     get_user_by_id, get_user_by_username, hash_password, record_failed_attempt,
-    require_auth, require_role, revoke_sessions_by_token_hash, revoke_user_access, store_refresh_token,
+    require_auth, require_role, revoke_sessions_by_token_hash, revoke_user_access, revoke_user_access_in, store_refresh_token,
     validate_password_strength, validate_refresh_token, verify_password,
 )
 from core.database import get_db
@@ -63,13 +64,30 @@ def login():
             return jsonify({"error": "Account locked", "retry_after_seconds": remaining}), 423
         return jsonify({"error": "Invalid username or password"}), 401
 
+    # Second step, only after a correct password. Failed attempts are cleared only once both steps pass,
+    # so guessing codes runs into the same lockout as guessing passwords.
+    if two_step.enabled() and two_step.is_on(user["id"]):
+        code = str(body.get("code") or "").strip()
+        if not code:
+            return jsonify({"error": "Authentication code required", "two_step_required": True}), 401
+        method = two_step.verify(user["id"], code)
+        if not method:
+            record_failed_attempt(user["id"])
+            return jsonify({"error": "Invalid authentication code", "two_step_required": True}), 401
+        if method == "backup":
+            audit_log("two_step_backup_code_used", user_id=user["id"], username=username, ip=_ip(), ua=_ua())
+
+    raw_refresh, refresh_hash = create_refresh_token()
+    # token_generation is the one read before the checks above: if access was revoked since (two-step sign-in just
+    # turned on, a password change), this sign-in gets nothing.
+    if not store_refresh_token(user["id"], refresh_hash, ip=_ip(), ua=_ua(), token_generation=user["token_generation"]):
+        return jsonify({"error": "Your account changed while you were signing in. Please sign in again."}), 401
+
     clear_failed_attempts(user["id"])
     audit_log("login_success", user_id=user["id"], username=username, ip=_ip(), ua=_ua(), namespace=user.get("namespace"))
 
     access_token = create_access_token(user["id"], user["username"], user["role"], user.get("namespace"),
                                        token_generation=user["token_generation"])
-    raw_refresh, refresh_hash = create_refresh_token()
-    store_refresh_token(user["id"], refresh_hash, ip=_ip(), ua=_ua())
 
     return jsonify({
         "access_token": access_token,
@@ -223,19 +241,26 @@ def change_password():
         return jsonify({"error": err}), 422
 
     new_hash = hash_password(new_pw)
+    # One transaction, and only while the access this request came in with is still good: a request that was already
+    # running when its session was revoked (two-step sign-in turned on) changes nothing and gets nothing.
     with get_db() as conn:
-        conn.execute(
-            "UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (new_hash, user["id"]),
+        changed = conn.execute(
+            "UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = CURRENT_TIMESTAMP "
+            "WHERE id = ? AND token_generation = ?",
+            (new_hash, user["id"], _g.token_generation),
         )
-    # Kill every other session/token, then hand this caller a fresh pair
-    generation = revoke_user_access(user["id"])
+        if not changed.rowcount:
+            return jsonify({"error": "Your session ended. Please sign in again."}), 401
+        # Kill every other session/token, then hand this caller a fresh pair
+        generation = revoke_user_access_in(conn, user["id"])
     access_token = create_access_token(user["id"], user["username"], user["role"], user.get("namespace"),
                                        token_generation=generation)
     raw_refresh, refresh_hash = create_refresh_token()
-    store_refresh_token(user["id"], refresh_hash, ip=_ip(), ua=_ua())
+    stored = store_refresh_token(user["id"], refresh_hash, ip=_ip(), ua=_ua(), token_generation=generation)
 
     audit_log("password_change", user_id=user["id"], username=user["username"], ip=_ip(), ua=_ua())
+    if not stored:
+        return jsonify({"message": "Password updated. Please sign in again.", "sign_in_again": True})
     return jsonify({"message": "Password updated", "access_token": access_token,
                     "refresh_token": raw_refresh, "expires_in": 3600})
 
