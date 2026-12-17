@@ -153,18 +153,23 @@ def create_refresh_token() -> tuple[str, str]:
     return raw, hashed
 
 
-def store_refresh_token(user_id: str, token_hash: str, ip: str = "", ua: str = "") -> str:
-    """Stores session row. Returns session id."""
+def store_refresh_token(user_id: str, token_hash: str, ip: str = "", ua: str = "",
+                        token_generation: Optional[int] = None) -> Optional[str]:
+    """Stores session row. Returns session id.
+
+    With token_generation (the one read when the person's sign-in was checked), nothing is stored and None is returned
+    if their access was revoked since, so a sign-in that was still running cannot outlive the revocation."""
     ttl_days = _cfg_int("refresh_token_days", 7)
     session_id = new_id()
     expires_at = (utcnow() + timedelta(days=ttl_days)).isoformat()
     with get_db() as conn:
         conn.execute(
             "INSERT INTO user_sessions(id, user_id, token_hash, ip_address, user_agent, expires_at, token_purpose) "
-            "VALUES (?,?,?,?,?,?,'refresh')",
-            (session_id, user_id, token_hash, ip, ua, expires_at),
+            "SELECT ?, id, ?, ?, ?, ?, 'refresh' FROM users WHERE id = ? AND (? IS NULL OR token_generation = ?)",
+            (session_id, token_hash, ip, ua, expires_at, user_id, token_generation, token_generation),
         )
-    return session_id
+        stored = conn.execute("SELECT 1 FROM user_sessions WHERE id = ?", (session_id,)).fetchone()
+    return session_id if stored else None
 
 
 def validate_refresh_token(raw_token: str) -> Optional[dict]:
@@ -440,13 +445,18 @@ def _user_state(user_id: str) -> Optional[dict]:
 def revoke_user_access(user_id: str) -> Optional[int]:
     """Revoke all credentials atomically; return the new generation if the user exists."""
     with get_db() as conn:
-        conn.execute(
-            "UPDATE users SET tokens_valid_after = ?, token_generation = token_generation + 1 WHERE id = ?",
-            (int(utcnow().timestamp()), user_id),
-        )
-        conn.execute("UPDATE user_sessions SET revoked = 1 WHERE user_id = ?", (user_id,))
-        conn.execute("DELETE FROM dashboard_sessions WHERE user_id = ?", (user_id,))
-        row = conn.execute("SELECT token_generation FROM users WHERE id = ?", (user_id,)).fetchone()
+        return revoke_user_access_in(conn, user_id)
+
+
+def revoke_user_access_in(conn, user_id: str) -> Optional[int]:
+    """The same, as part of the caller's transaction."""
+    conn.execute(
+        "UPDATE users SET tokens_valid_after = ?, token_generation = token_generation + 1 WHERE id = ?",
+        (int(utcnow().timestamp()), user_id),
+    )
+    conn.execute("UPDATE user_sessions SET revoked = 1 WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM dashboard_sessions WHERE user_id = ?", (user_id,))
+    row = conn.execute("SELECT token_generation FROM users WHERE id = ?", (user_id,)).fetchone()
     return row["token_generation"] if row else None
 
 

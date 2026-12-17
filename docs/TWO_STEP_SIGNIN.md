@@ -19,13 +19,13 @@ Turning it on ends all your other sessions.
 
 ## Lost phone
 
-Use a backup code, then turn two-step sign-in off and set it up again. With no backup codes left, on the server:
+You need **two** unused backup codes: one to sign in, a different one to turn two-step sign-in off, then set it up again. With fewer than two left (and no session still signed in), do this on the server:
 
 ```powershell
 python scripts/reset_two_step.py <username>
 ```
 
-Setting `TWO_STEP_SIGNIN=false` also lets everyone sign in with the password only, until it is switched on again.
+Setting `TWO_STEP_SIGNIN=false` also lets everyone sign in with the password only, until it is switched on again. Sessions opened in that time stay signed in after you switch it back on: to end them, each admin changes their password.
 
 ## What it does not cover
 

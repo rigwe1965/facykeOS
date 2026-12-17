@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,6 +18,9 @@ def _no_rate_limit(app, monkeypatch):
     from core.api.limiter import limiter
     monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setenv("TWO_STEP_SIGNIN", "true")
+    # A frozen clock for the codes, so a test cannot fail because a 30-second step ended in the middle of it.
+    now = time.time()
+    monkeypatch.setattr(two_step, "time", SimpleNamespace(time=lambda: now))
 
 
 def _bearer(token):
@@ -28,7 +32,7 @@ def _login(client, **extra):
 
 
 def _code(secret, offset=0):
-    return two_step.code_at(secret, int(time.time()) // two_step.PERIOD + offset)
+    return two_step.code_at(secret, int(two_step.time.time()) // two_step.PERIOD + offset)
 
 
 def _turn_on(client, token):
@@ -141,3 +145,73 @@ def test_reset_script(client, admin_token):
     assert main(["admin"]) == 0
     assert not two_step.is_on(get_user_by_username("admin")["id"])
     assert _login(client).status_code == 200
+
+
+# ── Things happening at the same moment ──────────────────────────────────────
+
+def _admin_id():
+    return get_user_by_username("admin")["id"]
+
+
+def _live_refresh_sessions():
+    with get_db() as conn:
+        return conn.execute("SELECT COUNT(*) FROM user_sessions WHERE user_id = ? AND revoked = 0 "
+                            "AND token_purpose = 'refresh'", (_admin_id(),)).fetchone()[0]
+
+
+def test_a_password_sign_in_overtaken_by_turning_it_on_gets_nothing(client, admin_token, monkeypatch):
+    from core.api.routes import auth_routes
+    real = auth_routes.create_refresh_token
+
+    def turned_on_meanwhile():
+        # Runs after the sign-in has passed its checks and before its session is stored.
+        monkeypatch.setattr(auth_routes, "create_refresh_token", real)
+        assert two_step.confirm(_admin_id(), _code(two_step.start(_admin_id())))
+        return real()
+
+    monkeypatch.setattr(auth_routes, "create_refresh_token", turned_on_meanwhile)
+    r = _login(client)
+    assert r.status_code == 401 and "refresh_token" not in r.json
+    assert two_step.is_on(_admin_id()) and _live_refresh_sessions() == 0
+
+
+def test_a_secret_replaced_while_confirming_is_not_turned_on(client, admin_token, monkeypatch):
+    first = two_step.start(_admin_id())
+    real = two_step._matching_step
+
+    def replaced_meanwhile(secret, code, after):
+        step = real(secret, code, after)
+        two_step.start(_admin_id())        # a second tab asks for a new secret
+        return step
+
+    monkeypatch.setattr(two_step, "_matching_step", replaced_meanwhile)
+    assert two_step.confirm(_admin_id(), _code(first)) is None
+    assert not two_step.is_on(_admin_id())
+
+
+def test_it_is_not_turned_on_if_ending_the_sessions_fails(client, admin_token, monkeypatch):
+    secret = two_step.start(_admin_id())
+
+    def broken(conn, user_id):
+        raise RuntimeError("stopped half way")
+
+    monkeypatch.setattr(two_step, "revoke_user_access_in", broken)
+    with pytest.raises(RuntimeError):
+        two_step.confirm(_admin_id(), _code(secret))
+    assert not two_step.is_on(_admin_id())
+
+
+def test_wrong_codes_while_turning_it_on_lock_the_account(client, admin_token):
+    client.post("/api/v1/auth/two-step/start", json={"password": LOGIN["password"]}, headers=_bearer(admin_token))
+    statuses = [client.post("/api/v1/auth/two-step/confirm", json={"code": "abc"}, headers=_bearer(admin_token)).status_code
+                for _ in range(6)]
+    assert statuses[0] == 400 and statuses[-1] == 423
+
+
+def test_a_late_turn_off_leaves_a_newer_set_up_alone(client, admin_token):
+    _turn_on(client, admin_token)
+    old = two_step.enrollment(_admin_id())
+    two_step.disable(_admin_id())
+    two_step.confirm(_admin_id(), _code(two_step.start(_admin_id())))
+    assert two_step.disable(_admin_id(), only=old) is False
+    assert two_step.is_on(_admin_id()) and two_step.backup_codes_left(_admin_id()) == 10

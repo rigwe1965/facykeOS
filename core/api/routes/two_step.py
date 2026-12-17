@@ -10,8 +10,8 @@ from flask import Blueprint, g, jsonify, request
 from core import two_step
 from core.api.limiter import limiter
 from core.auth import (
-    audit_log, check_lockout, create_access_token, create_refresh_token, get_user_by_id,
-    record_failed_attempt, require_auth, require_role, revoke_user_access, store_refresh_token, verify_password,
+    audit_log, check_lockout, clear_failed_attempts, create_access_token, create_refresh_token, get_user_by_id,
+    record_failed_attempt, require_auth, require_role, store_refresh_token, verify_password,
 )
 
 two_step_bp = Blueprint("two_step", __name__, url_prefix="/api/v1/auth/two-step")
@@ -79,18 +79,22 @@ def confirm():
     body = request.get_json(silent=True) or {}
     if two_step.is_on(g.user_id):
         return jsonify({"error": "Already on"}), 409
-    codes = two_step.confirm(g.user_id, str(body.get("code") or ""))
-    if codes is None:
-        return jsonify({"error": "That code does not match. Check the clock on your phone and try the next code."}), 400
-    _audit("two_step_enabled")
-    # Sessions opened with the password alone must not outlive this; hand this caller a fresh pair.
     user = get_user_by_id(g.user_id)
-    generation = revoke_user_access(user["id"])
+    if check_lockout(user) is not None:
+        return jsonify({"error": "Account locked"}), 423
+    confirmed = two_step.confirm(user["id"], str(body.get("code") or ""))
+    if confirmed is None:
+        record_failed_attempt(user["id"])
+        return jsonify({"error": "That code does not match. Check the clock on your phone and try the next code."}), 400
+    # confirm() ended every session, those opened with the password alone included; hand this caller a fresh pair.
+    codes, generation = confirmed
+    clear_failed_attempts(user["id"])
+    _audit("two_step_enabled")
     access = create_access_token(user["id"], user["username"], user["role"], user.get("namespace"),
                                  token_generation=generation)
     raw_refresh, refresh_hash = create_refresh_token()
     store_refresh_token(user["id"], refresh_hash, ip=request.remote_addr or "",
-                        ua=request.headers.get("User-Agent", ""))
+                        ua=request.headers.get("User-Agent", ""), token_generation=generation)
     return jsonify({"backup_codes": codes, "access_token": access, "refresh_token": raw_refresh})
 
 
@@ -106,9 +110,11 @@ def disable():
     user, error = _password_checked_user(body)
     if error:
         return error
+    enrolled = two_step.enrollment(user["id"])
     if not two_step.verify(user["id"], str(body.get("code") or "")):
         record_failed_attempt(user["id"])
         return jsonify({"error": "That code is not valid"}), 400
-    two_step.disable(user["id"])
+    if not enrolled or not two_step.disable(user["id"], only=enrolled):
+        return jsonify({"error": "Two-step sign-in was changed meanwhile. Reload the page."}), 409
     _audit("two_step_disabled")
     return jsonify({"enabled": False})

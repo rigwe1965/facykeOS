@@ -77,13 +77,17 @@ def login():
         if method == "backup":
             audit_log("two_step_backup_code_used", user_id=user["id"], username=username, ip=_ip(), ua=_ua())
 
+    raw_refresh, refresh_hash = create_refresh_token()
+    # token_generation is the one read before the checks above: if access was revoked since (two-step sign-in just
+    # turned on, a password change), this sign-in gets nothing.
+    if not store_refresh_token(user["id"], refresh_hash, ip=_ip(), ua=_ua(), token_generation=user["token_generation"]):
+        return jsonify({"error": "Your account changed while you were signing in. Please sign in again."}), 401
+
     clear_failed_attempts(user["id"])
     audit_log("login_success", user_id=user["id"], username=username, ip=_ip(), ua=_ua(), namespace=user.get("namespace"))
 
     access_token = create_access_token(user["id"], user["username"], user["role"], user.get("namespace"),
                                        token_generation=user["token_generation"])
-    raw_refresh, refresh_hash = create_refresh_token()
-    store_refresh_token(user["id"], refresh_hash, ip=_ip(), ua=_ua())
 
     return jsonify({
         "access_token": access_token,
@@ -247,7 +251,7 @@ def change_password():
     access_token = create_access_token(user["id"], user["username"], user["role"], user.get("namespace"),
                                        token_generation=generation)
     raw_refresh, refresh_hash = create_refresh_token()
-    store_refresh_token(user["id"], refresh_hash, ip=_ip(), ua=_ua())
+    store_refresh_token(user["id"], refresh_hash, ip=_ip(), ua=_ua(), token_generation=generation)
 
     audit_log("password_change", user_id=user["id"], username=user["username"], ip=_ip(), ua=_ua())
     return jsonify({"message": "Password updated", "access_token": access_token,

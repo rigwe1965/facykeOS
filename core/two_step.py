@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from core.auth import revoke_user_access_in
 from core.database import get_db
 
 PERIOD = 30
@@ -103,8 +104,10 @@ def start(user_id: str) -> str:
     return secret
 
 
-def confirm(user_id: str, code: str) -> Optional[list[str]]:
-    """Turn two-step sign-in on if the code matches the pending secret. Returns the backup codes, once."""
+def confirm(user_id: str, code: str) -> Optional[tuple[list[str], int]]:
+    """Turn two-step sign-in on if the code matches the pending secret, and end every session, in one transaction.
+
+    Returns (backup codes, shown once; the new token generation), or None if nothing was turned on."""
     with get_db() as conn:
         row = conn.execute("SELECT pending_secret FROM user_two_step WHERE user_id = ?", (user_id,)).fetchone()
     pending = _unseal(row["pending_secret"]) if row else None
@@ -113,14 +116,19 @@ def confirm(user_id: str, code: str) -> Optional[list[str]]:
         return None
     codes = [f"{secrets.token_hex(3)}-{secrets.token_hex(3)}" for _ in range(BACKUP_CODES)]
     with get_db() as conn:
-        conn.execute(
+        # Only the secret whose code was just checked, and only once: a second tab may have replaced it meanwhile.
+        turned_on = conn.execute(
             "UPDATE user_two_step SET secret = pending_secret, pending_secret = NULL, last_step = ?, "
-            "enabled_at = CURRENT_TIMESTAMP WHERE user_id = ?", (step, user_id),
+            "enabled_at = CURRENT_TIMESTAMP WHERE user_id = ? AND pending_secret = ? AND secret IS NULL",
+            (step, user_id, row["pending_secret"]),
         )
+        if not turned_on.rowcount:
+            return None
         conn.execute("DELETE FROM user_backup_codes WHERE user_id = ?", (user_id,))
         conn.executemany("INSERT INTO user_backup_codes(user_id, code_hash) VALUES (?, ?)",
                          [(user_id, _hash_backup(c)) for c in codes])
-    return codes
+        generation = revoke_user_access_in(conn, user_id)
+    return codes, generation
 
 
 def verify(user_id: str, code: str) -> Optional[str]:
@@ -143,7 +151,19 @@ def verify(user_id: str, code: str) -> Optional[str]:
         return "backup" if used.rowcount else None
 
 
-def disable(user_id: str) -> None:
+def enrollment(user_id: str) -> Optional[str]:
+    """Identifies the current set-up (its encrypted secret), or None when two-step sign-in is not on."""
     with get_db() as conn:
-        conn.execute("DELETE FROM user_two_step WHERE user_id = ?", (user_id,))
+        row = conn.execute("SELECT secret FROM user_two_step WHERE user_id = ?", (user_id,)).fetchone()
+    return row["secret"] if row else None
+
+
+def disable(user_id: str, only: Optional[str] = None) -> bool:
+    """Remove the set-up. With `only` (from enrollment()), a set-up made since then is left alone."""
+    with get_db() as conn:
+        removed = conn.execute("DELETE FROM user_two_step WHERE user_id = ? AND (? IS NULL OR secret = ?)",
+                               (user_id, only, only))
+        if only is not None and not removed.rowcount:
+            return False
         conn.execute("DELETE FROM user_backup_codes WHERE user_id = ?", (user_id,))
+    return True
