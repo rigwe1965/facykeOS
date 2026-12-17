@@ -61,8 +61,8 @@ def _get_client():
     if _client is None:
         with _client_lock:
             if _client is None:  # double-checked locking
-                import anthropic
-                _client = anthropic.Anthropic(api_key=get_settings().ANTHROPIC_API_KEY)
+                from core.llm_provider import make_client
+                _client = make_client()
     return _client
 
 

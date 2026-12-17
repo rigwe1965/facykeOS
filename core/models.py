@@ -166,7 +166,10 @@ def price_per_mtok(model: str | None = None) -> tuple[float, float]:
         except ValueError:
             pass
     # A model with no price is costed at the dearest price known, never at a cheaper one.
-    return PRICING.get(model) or (max(p[0] for p in PRICING.values()), max(p[1] for p in PRICING.values()))
+    price = PRICING.get(model) or (max(p[0] for p in PRICING.values()), max(p[1] for p in PRICING.values()))
+    from core.llm_provider import price_factor
+    factor = price_factor()   # 1.0 unless MODEL_PROVIDER is an EU endpoint, which costs more
+    return (price[0] * factor, price[1] * factor)
 
 
 def estimate_cost(tokens_in: int, tokens_out: int, model: str | None = None) -> float:
