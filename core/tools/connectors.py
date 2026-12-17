@@ -37,6 +37,8 @@ Needs the MCP SDK v1: pip install "mcp>=1.30,<2" (older versions can leak OAuth 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -58,7 +60,9 @@ _NAMESPACE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _ENV_REF = re.compile(r"\$\{([A-Z][A-Z0-9_]*)\}")
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 # FacykeOS's own secrets: never sent to a remote server, whatever the file says.
-_OWN_SECRETS = {"ANTHROPIC_API_KEY", "CLAUDEOS_SECRET_KEY", "SMTP_PASSWORD", "SUPABASE_SERVICE_KEY", "SUPABASE_ACCESS_TOKEN"}
+_OWN_SECRETS = {"ANTHROPIC_API_KEY", "CLAUDEOS_SECRET_KEY", "SMTP_PASSWORD", "SUPABASE_SERVICE_KEY", "SUPABASE_ACCESS_TOKEN",
+                "SUPABASE_ANON_KEY", "BRAVE_SEARCH_KEY", "TAVILY_API_KEY", "NEWSAPI_KEY", "CLAUDEOS_ADMIN_PASSWORD",
+                "CLAUDEOS_DEV_API_KEY"}
 _BASE = Path(__file__).resolve().parent.parent.parent
 
 _lock = threading.Lock()
@@ -95,6 +99,10 @@ def _timeout_s() -> float:
         return 30.0
 
 
+def _secure(scheme: str, host: str) -> bool:
+    return scheme == "https" or (scheme == "http" and host in ("localhost", "127.0.0.1", "::1"))
+
+
 def _check_url(name: str, url) -> str:
     try:
         parts = urlsplit(url) if isinstance(url, str) else None
@@ -103,7 +111,7 @@ def _check_url(name: str, url) -> str:
         parts, host = None, None
     if not host or parts.username or parts.password or parts.fragment or "${" in url:
         raise ConnectorConfigError(f"{name}: 'url' must be a full address without a user name, password or ${{...}}")
-    if parts.scheme != "https" and not (parts.scheme == "http" and host in ("localhost", "127.0.0.1", "::1")):
+    if not _secure(parts.scheme, host):
         raise ConnectorConfigError(f"{name}: 'url' must start with https:// (http only for this computer)")
     return url
 
@@ -226,6 +234,10 @@ def _fill(name: str, value: str) -> str:
         found = os.environ.get(match.group(1), "")
         if not found:
             raise RuntimeError(f"{match.group(1)} is not set, so connector '{name}' was not contacted")
+        # The HTTP library quotes a value it cannot send in its error message, so refuse it here, naming only the variable.
+        if found != found.strip() or not (found.isascii() and found.isprintable()):
+            raise RuntimeError(f"{match.group(1)} has spaces or line breaks at an end, or characters a request cannot carry, "
+                               f"so connector '{name}' was not contacted")
         return found
     return _ENV_REF.sub(one, value)
 
@@ -296,11 +308,34 @@ async def _with_remote_session(ClientSession, server: dict, action):
             server_url=server["url"], storage=_TokenStore(), issuer=oauth["issuer"],
             client_id=_fill(name, oauth["client_id"]), client_secret=_fill(name, oauth["client_secret"]),
             scopes=oauth.get("scopes"))
+    async def only_secure(request):
+        # Every request, the sign-in ones too: the token address comes from the sign-in server, not from the config file.
+        if not _secure(request.url.scheme, request.url.host):
+            raise RuntimeError(f"refused to send to {request.url.host}: the address is not https")
+
     async with create_mcp_http_client(headers=headers, auth=auth) as http:
+        http.event_hooks = {**http.event_hooks, "request": [*http.event_hooks.get("request", []), only_secure]}
         async with streamable_http_client(server["url"], http_client=http) as (read, write, _session_id):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 return await action(session)
+
+
+def destination(server: dict) -> str:
+    """Identifies where a connector's calls go and as whom: the address or program, the sign-in, and the values of the
+    variables they use. Keyed with CLAUDEOS_SECRET_KEY, so the stored value cannot be used to guess a credential."""
+    from core.config import get_settings
+
+    def filled(value):
+        if isinstance(value, str):
+            return _ENV_REF.sub(lambda m: os.environ.get(m.group(1), ""), value)
+        if isinstance(value, dict):
+            return {k: filled(v) for k, v in value.items()}
+        return [filled(v) for v in value] if isinstance(value, list) else value
+
+    parts = {k: filled(server[k]) for k in ("url", "headers", "oauth", "command", "args", "env") if k in server}
+    return hmac.new(get_settings().CLAUDEOS_SECRET_KEY.encode(), json.dumps(parts, sort_keys=True).encode(),
+                    hashlib.sha256).hexdigest()
 
 
 def _discover(name: str, server: dict) -> list[dict]:
@@ -411,7 +446,8 @@ def call_tool(tool_name: str, tool_input: dict, namespace: str = "global", conte
         from core import approvals
         ctx = context or {}
         try:
-            _aid, message = approvals.request(namespace, ctx.get("agent", ""), ctx.get("run_id", ""), tool_name, name, tool, tool_input)
+            _aid, message = approvals.request(namespace, ctx.get("agent", ""), ctx.get("run_id", ""), tool_name, name, tool, tool_input,
+                                              destination=destination(server))
         except Exception as exc:       # the queue is unavailable: fail closed, the write does not happen
             logger.error("Could not queue %s for approval: %s", tool_name, exc)
             return "Tool error: this action needs a person's approval, but the approval queue is unavailable. It was NOT run."
@@ -419,7 +455,7 @@ def call_tool(tool_name: str, tool_input: dict, namespace: str = "global", conte
     return _execute(name, server, tool, tool_input, namespace)[1]
 
 
-def run_approved(tool_name: str, tool_input: dict, namespace: str) -> tuple[bool, str]:
+def run_approved(tool_name: str, tool_input: dict, namespace: str, requested_for: str | None = None) -> tuple[bool, str]:
     """Run a write that a person approved. Called only by core.approvals.decide. Re-checks that the connector is on, the
     tool is still allow-listed as a write, and the client is still allowed, so a config change since the request wins."""
     if not enabled() or not writes_enabled():
@@ -432,6 +468,9 @@ def run_approved(tool_name: str, tool_input: dict, namespace: str) -> tuple[bool
         return False, "Refused: this tool is no longer configured as a write."
     if namespace not in server["namespaces"]:
         return False, f"Refused: connector '{name}' is no longer available to this client."
+    if requested_for and requested_for != destination(server):
+        return False, (f"Refused: where connector '{name}' points, or how it signs in, changed after this was requested. "
+                       "Ask for the action again.")
     return _execute(name, server, tool, tool_input, namespace)
 
 

@@ -125,7 +125,8 @@ def expire_due() -> int:
         return cur.rowcount or 0
 
 
-def request(namespace: str, agent_name: str, run_id: str, tool_name: str, server: str, tool: str, tool_input) -> tuple[str | None, str]:
+def request(namespace: str, agent_name: str, run_id: str, tool_name: str, server: str, tool: str, tool_input,
+            destination: str | None = None) -> tuple[str | None, str]:
     """Queue an action for a person. Returns (approval_id, message for the agent). id is None when it was refused."""
     text = canonical(tool_input)
     if len(text) > MAX_INPUT_CHARS:
@@ -140,10 +141,10 @@ def request(namespace: str, agent_name: str, run_id: str, tool_name: str, server
         aid = new_id()
         expires_at = _stamp(_now() + timedelta(hours=ttl_hours()))
         conn.execute(
-            "INSERT INTO action_approvals(id, namespace, agent_name, run_id, tool_name, server, tool, tool_input, input_hash, expires_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO action_approvals(id, namespace, agent_name, run_id, tool_name, server, tool, tool_input, input_hash, expires_at, "
+            "destination) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (aid, namespace, (agent_name or "")[:100], (run_id or "")[:100], tool_name, server, tool, text, input_hash(tool_input),
-             expires_at))
+             expires_at, destination))
     audit_log("approval_requested", namespace=namespace, detail={"approval": aid, "agent": agent_name, "tool": tool_name, "run": run_id})
     _notify(namespace, agent_name, tool_name, aid, open_count + 1, expires_at)
     return aid, (f"This action needs a person's approval and has NOT been run (request {aid[:8]}). "
@@ -222,7 +223,9 @@ def decide(approval_id: str, approve: bool, username: str, user_id: str | None =
         ok, text = client_reports.run_action(existing["tool"], existing["tool_input"], existing["namespace"])
         return _finish(approval_id, "executed" if ok else "failed", text, username, user_id, ip, existing)
     from core.tools import connectors
-    ok, text = connectors.run_approved(existing["tool_name"], existing["tool_input"], existing["namespace"])
+    # Requests stored before the column existed have no destination; they expire within APPROVALS_TTL_H.
+    pinned = {"requested_for": existing["destination"]} if existing.get("destination") else {}
+    ok, text = connectors.run_approved(existing["tool_name"], existing["tool_input"], existing["namespace"], **pinned)
     return _finish(approval_id, "executed" if ok else "failed", text, username, user_id, ip, existing)
 
 

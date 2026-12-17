@@ -73,7 +73,10 @@ A remote entry has `url` instead of `command`, and signs in with a key header, o
 The names of the headers, the `issuer` and the scopes come from the vendor's documentation. Then run `python scripts/check_connectors.py`.
 
 - Every rule below applies unchanged: allow-list, namespaces, approvals for writes, results treated as data.
-- `https` only (`http` only for a server on this computer). The address may not contain a password or `${...}`.
+- `https` only (`http` only for a server on this computer), for the sign-in requests too. The address may not contain a password or `${...}`.
+- FacykeOS's own keys and passwords cannot be named in an entry. A variable with a line break or a space at an end is refused.
+- A waiting approval is tied to where it would go. If you change the connector's address, program, sign-in or a variable it uses, approving it fails: ask for the action again.
+- **A failed write may still have happened.** If the vendor makes the change and the reply is lost, FacykeOS shows "Failed". Check in the vendor's product before asking again, or it may be done twice.
 - Only the headers you declare are sent. A `${NAME}` that is not set stops the call: nothing is sent empty. FacykeOS's own secrets are refused.
 - **What leaves your computer:** the tool's input goes to that server.
 - **Not supported:** signing in through a browser (OAuth authorization code). A vendor that only offers that cannot be connected yet.

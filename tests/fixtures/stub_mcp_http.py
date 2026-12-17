@@ -3,6 +3,7 @@
 Run: python stub_mcp_http.py <port> <log file>. Accepts "X-Api-Key: good-key" or a bearer token it issued for the
 client credentials id/secret "cid"/"csecret". Every request's path and sign-in result go to the log file."""
 import base64
+import os
 import sys
 from urllib.parse import parse_qs
 
@@ -11,6 +12,7 @@ from mcp.server.fastmcp import FastMCP
 
 PORT, LOG = int(sys.argv[1]), sys.argv[2]
 BASE = f"http://127.0.0.1:{PORT}"
+TOKEN_URL = os.environ.get("STUB_TOKEN_URL") or f"{BASE}/token"   # a test points this somewhere unsafe
 
 app = FastMCP("stub-http")
 
@@ -41,7 +43,7 @@ async def guarded(scope, receive, send):
         return await reply(send, 200, f'{{"resource":"{BASE}/mcp","authorization_servers":["{BASE}"]}}'.encode())
     if path.startswith("/.well-known/"):
         return await reply(send, 200, (
-            f'{{"issuer":"{BASE}","authorization_endpoint":"{BASE}/authorize","token_endpoint":"{BASE}/token",'
+            f'{{"issuer":"{BASE}","authorization_endpoint":"{BASE}/authorize","token_endpoint":"{TOKEN_URL}",'
             '"response_types_supported":["code"],"grant_types_supported":["client_credentials"],'
             '"token_endpoint_auth_methods_supported":["client_secret_basic"]}').encode())
     if path == "/token":
