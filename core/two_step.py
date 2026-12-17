@@ -104,9 +104,10 @@ def start(user_id: str) -> str:
     return secret
 
 
-def confirm(user_id: str, code: str) -> Optional[tuple[list[str], int]]:
+def confirm(user_id: str, code: str, generation: int) -> Optional[tuple[list[str], int]]:
     """Turn two-step sign-in on if the code matches the pending secret, and end every session, in one transaction.
 
+    `generation` is the token generation the caller was signed in with; if their access was revoked since, nothing happens.
     Returns (backup codes, shown once; the new token generation), or None if nothing was turned on."""
     with get_db() as conn:
         row = conn.execute("SELECT pending_secret FROM user_two_step WHERE user_id = ?", (user_id,)).fetchone()
@@ -119,16 +120,17 @@ def confirm(user_id: str, code: str) -> Optional[tuple[list[str], int]]:
         # Only the secret whose code was just checked, and only once: a second tab may have replaced it meanwhile.
         turned_on = conn.execute(
             "UPDATE user_two_step SET secret = pending_secret, pending_secret = NULL, last_step = ?, "
-            "enabled_at = CURRENT_TIMESTAMP WHERE user_id = ? AND pending_secret = ? AND secret IS NULL",
-            (step, user_id, row["pending_secret"]),
+            "enabled_at = CURRENT_TIMESTAMP WHERE user_id = ? AND pending_secret = ? AND secret IS NULL "
+            "AND EXISTS (SELECT 1 FROM users WHERE id = ? AND token_generation = ?)",
+            (step, user_id, row["pending_secret"], user_id, generation),
         )
         if not turned_on.rowcount:
             return None
         conn.execute("DELETE FROM user_backup_codes WHERE user_id = ?", (user_id,))
         conn.executemany("INSERT INTO user_backup_codes(user_id, code_hash) VALUES (?, ?)",
                          [(user_id, _hash_backup(c)) for c in codes])
-        generation = revoke_user_access_in(conn, user_id)
-    return codes, generation
+        new_generation = revoke_user_access_in(conn, user_id)
+    return codes, new_generation
 
 
 def verify(user_id: str, code: str) -> Optional[str]:
@@ -143,11 +145,13 @@ def verify(user_id: str, code: str) -> Optional[str]:
     with get_db() as conn:
         if step is not None:
             # The condition makes a code single-use even when two sign-ins arrive at the same moment.
-            used = conn.execute("UPDATE user_two_step SET last_step = ? WHERE user_id = ? AND last_step < ?",
-                                (step, user_id, step))
+            # "secret = ?" keeps a slow request from marking a time step used on a set-up made since it read the old one.
+            used = conn.execute("UPDATE user_two_step SET last_step = ? WHERE user_id = ? AND secret = ? AND last_step < ?",
+                                (step, user_id, row["secret"], step))
             return "app" if used.rowcount else None
-        used = conn.execute("DELETE FROM user_backup_codes WHERE user_id = ? AND code_hash = ?",
-                            (user_id, _hash_backup(code)))
+        used = conn.execute("DELETE FROM user_backup_codes WHERE user_id = ? AND code_hash = ? "
+                            "AND EXISTS (SELECT 1 FROM user_two_step WHERE user_id = ? AND secret = ?)",
+                            (user_id, _hash_backup(code), user_id, row["secret"]))
         return "backup" if used.rowcount else None
 
 
@@ -167,3 +171,11 @@ def disable(user_id: str, only: Optional[str] = None) -> bool:
             return False
         conn.execute("DELETE FROM user_backup_codes WHERE user_id = ?", (user_id,))
     return True
+
+
+def reset(user_id: str) -> None:
+    """For the server script: remove the set-up and end every session in one transaction."""
+    with get_db() as conn:
+        conn.execute("DELETE FROM user_two_step WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM user_backup_codes WHERE user_id = ?", (user_id,))
+        revoke_user_access_in(conn, user_id)

@@ -82,7 +82,7 @@ def confirm():
     user = get_user_by_id(g.user_id)
     if check_lockout(user) is not None:
         return jsonify({"error": "Account locked"}), 423
-    confirmed = two_step.confirm(user["id"], str(body.get("code") or ""))
+    confirmed = two_step.confirm(user["id"], str(body.get("code") or ""), g.token_generation)
     if confirmed is None:
         record_failed_attempt(user["id"])
         return jsonify({"error": "That code does not match. Check the clock on your phone and try the next code."}), 400
@@ -93,8 +93,10 @@ def confirm():
     access = create_access_token(user["id"], user["username"], user["role"], user.get("namespace"),
                                  token_generation=generation)
     raw_refresh, refresh_hash = create_refresh_token()
-    store_refresh_token(user["id"], refresh_hash, ip=request.remote_addr or "",
-                        ua=request.headers.get("User-Agent", ""), token_generation=generation)
+    if not store_refresh_token(user["id"], refresh_hash, ip=request.remote_addr or "",
+                               ua=request.headers.get("User-Agent", ""), token_generation=generation):
+        # Access was revoked again just now: it is on, so still hand over the backup codes, but no session.
+        return jsonify({"backup_codes": codes, "sign_in_again": True})
     return jsonify({"backup_codes": codes, "access_token": access, "refresh_token": raw_refresh})
 
 

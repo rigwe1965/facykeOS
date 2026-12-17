@@ -61,7 +61,8 @@ def render_two_step(api_base: str, auth_headers) -> None:
     if st.button("Turn it on", type="primary", key="ts_confirm"):
         ok, data = call("POST", "/confirm", {"code": code.strip()})
         if ok:
-            _keep_signed_in(api_base, data)
+            if not data.get("sign_in_again"):
+                _keep_signed_in(api_base, data)
             st.session_state["_two_step_codes"] = data["backup_codes"]
             st.session_state.pop("_two_step_setup", None)
             st.rerun()

@@ -342,6 +342,9 @@ def render_change_password() -> None:
                     if r.ok:
                         st.session_state["must_change_password"] = False
                         _d = r.json()
+                        if _d.get("sign_in_again"):
+                            st.session_state.clear()
+                            st.rerun()
                         if _d.get("access_token"):
                             st.session_state["jwt_token"] = _d["access_token"]
                             st.session_state["refresh_token"] = _d["refresh_token"]

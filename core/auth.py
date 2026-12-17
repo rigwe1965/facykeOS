@@ -486,6 +486,8 @@ def require_auth(f):
                 g.user_role      = state["role"]
                 g.user_namespace = state["namespace"]
                 g.auth_method    = "jwt"
+                # The generation this request was let in with: a change it makes must still find it current.
+                g.token_generation = state["token_generation"]
                 # Fail closed: a client/viewer without a namespace would otherwise be
                 # treated as "unscoped" by effective_namespace() consumers.
                 if g.user_role in ("client", "viewer") and not g.user_namespace:

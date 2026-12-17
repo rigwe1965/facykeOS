@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from core import two_step  # noqa: E402
-from core.auth import audit_log, get_user_by_username, revoke_user_access  # noqa: E402
+from core.auth import audit_log, get_user_by_username  # noqa: E402
 
 
 def main(argv):
@@ -20,8 +20,7 @@ def main(argv):
     if not user:
         print("No such user.")
         return 1
-    two_step.disable(user["id"])
-    revoke_user_access(user["id"])
+    two_step.reset(user["id"])
     audit_log("two_step_reset", user_id=user["id"], username=user["username"], detail={"by": "script"})
     print(f"Two-step sign-in is off for {user['username']}, and their sessions were ended.")
     return 0

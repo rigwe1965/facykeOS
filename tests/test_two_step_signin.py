@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from core import two_step
-from core.auth import create_user, get_user_by_username
+from core.auth import create_user, get_user_by_username, revoke_user_access
 from core.database import get_db
 
 LOGIN = {"username": "admin", "password": "Admin1234!"}
@@ -166,7 +166,7 @@ def test_a_password_sign_in_overtaken_by_turning_it_on_gets_nothing(client, admi
     def turned_on_meanwhile():
         # Runs after the sign-in has passed its checks and before its session is stored.
         monkeypatch.setattr(auth_routes, "create_refresh_token", real)
-        assert two_step.confirm(_admin_id(), _code(two_step.start(_admin_id())))
+        assert two_step.confirm(_admin_id(), _code(two_step.start(_admin_id())), _generation())
         return real()
 
     monkeypatch.setattr(auth_routes, "create_refresh_token", turned_on_meanwhile)
@@ -185,7 +185,7 @@ def test_a_secret_replaced_while_confirming_is_not_turned_on(client, admin_token
         return step
 
     monkeypatch.setattr(two_step, "_matching_step", replaced_meanwhile)
-    assert two_step.confirm(_admin_id(), _code(first)) is None
+    assert two_step.confirm(_admin_id(), _code(first), _generation()) is None
     assert not two_step.is_on(_admin_id())
 
 
@@ -197,7 +197,7 @@ def test_it_is_not_turned_on_if_ending_the_sessions_fails(client, admin_token, m
 
     monkeypatch.setattr(two_step, "revoke_user_access_in", broken)
     with pytest.raises(RuntimeError):
-        two_step.confirm(_admin_id(), _code(secret))
+        two_step.confirm(_admin_id(), _code(secret), _generation())
     assert not two_step.is_on(_admin_id())
 
 
@@ -212,6 +212,51 @@ def test_a_late_turn_off_leaves_a_newer_set_up_alone(client, admin_token):
     _turn_on(client, admin_token)
     old = two_step.enrollment(_admin_id())
     two_step.disable(_admin_id())
-    two_step.confirm(_admin_id(), _code(two_step.start(_admin_id())))
+    two_step.confirm(_admin_id(), _code(two_step.start(_admin_id())), _generation())
     assert two_step.disable(_admin_id(), only=old) is False
     assert two_step.is_on(_admin_id()) and two_step.backup_codes_left(_admin_id()) == 10
+
+
+def _generation():
+    return get_user_by_username("admin")["token_generation"]
+
+
+def test_a_confirmation_overtaken_by_a_revocation_turns_nothing_on(client, admin_token):
+    secret = two_step.start(_admin_id())
+    before = _generation()
+    revoke_user_access(_admin_id())      # a password change finishing while the confirmation was running
+    assert two_step.confirm(_admin_id(), _code(secret), before) is None
+    assert not two_step.is_on(_admin_id())
+
+
+def test_a_password_change_overtaken_by_a_revocation_changes_nothing(client, admin_token, monkeypatch):
+    from core.api.routes import auth_routes
+    real = auth_routes.hash_password
+
+    def revoked_meanwhile(password):
+        revoke_user_access(_admin_id())  # two-step sign-in being turned on
+        return real(password)
+
+    monkeypatch.setattr(auth_routes, "hash_password", revoked_meanwhile)
+    r = client.post("/api/v1/auth/change-password", headers=_bearer(admin_token),
+                    json={"current_password": LOGIN["password"], "new_password": "Different5678!x"})
+    assert r.status_code == 401 and "refresh_token" not in r.json
+    assert _login(client).status_code == 200     # the old password still works
+
+
+def test_a_slow_code_check_does_not_touch_a_newer_set_up(client, admin_token, monkeypatch):
+    _turn_on(client, admin_token)
+    secret = two_step._unseal(two_step.enrollment(_admin_id()))
+    real = two_step._matching_step
+
+    def replaced_meanwhile(checked, code, after):
+        step = real(checked, code, after)
+        two_step.reset(_admin_id())
+        with get_db() as conn:
+            conn.execute("INSERT OR REPLACE INTO user_two_step(user_id, secret, last_step) VALUES (?, 'newer', 0)", (_admin_id(),))
+        return step
+
+    monkeypatch.setattr(two_step, "_matching_step", replaced_meanwhile)
+    assert two_step.verify(_admin_id(), _code(secret)) is None
+    with get_db() as conn:
+        assert conn.execute("SELECT last_step FROM user_two_step WHERE user_id = ?", (_admin_id(),)).fetchone()[0] == 0

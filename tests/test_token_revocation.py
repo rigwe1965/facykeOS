@@ -177,7 +177,11 @@ def test_revocation_during_issuance_cannot_upgrade_old_credentials(
                 "current_password": "OriginalPass123!", "new_password": "ReplacementPass123!",
             })
     assert response.status_code == 200
-    assert client.get("/api/v1/auth/me", headers=_headers(response.json["access_token"])).status_code == 401
+    if response.json.get("sign_in_again"):
+        # The replacement session could not be stored, so none is handed out.
+        assert "access_token" not in response.json and "refresh_token" not in response.json
+    else:
+        assert client.get("/api/v1/auth/me", headers=_headers(response.json["access_token"])).status_code == 401
 
 
 def test_generation_migration_preserves_existing_revocation_cutoff():

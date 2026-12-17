@@ -25,7 +25,7 @@ You need **two** unused backup codes: one to sign in, a different one to turn tw
 python scripts/reset_two_step.py <username>
 ```
 
-Setting `TWO_STEP_SIGNIN=false` also lets everyone sign in with the password only, until it is switched on again. Sessions opened in that time stay signed in after you switch it back on: to end them, each admin changes their password.
+Setting `TWO_STEP_SIGNIN=false` also lets everyone sign in with the password only, until it is switched on again. Sessions opened in that time stay signed in after you switch it back on. To end them, each admin signs out, signs in with a code, then turns two-step sign-in off and on again: turning it on ends every other session.
 
 ## What it does not cover
 
