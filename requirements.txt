@@ -55,7 +55,7 @@ bcrypt==4.2.0
 
 # Phase 12.2: MCP Tool Server
 # Install separately if MCP server desired:
-# mcp>=1,<2   (v2 renamed FastMCP; the server and connectors are written for v1)
+# mcp>=1.30,<2   (older versions can leak OAuth secrets, CVE-2026-115563; v2 renamed FastMCP; the server and connectors are written for v1)
 # uvicorn>=0.30.0
 
 # Phase 13.3: Live charts
