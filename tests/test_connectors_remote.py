@@ -4,7 +4,9 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -223,3 +225,36 @@ def test_the_queue_stores_the_destination_and_decide_checks_it(monkeypatch, tmp_
     _enable(monkeypatch, tmp_path, _entry(url="https://other.example.com/mcp", tools={"echo": "write"}))
     done = approvals.decide(waiting["id"], True, "admin", seen_hash=waiting["input_hash"])
     assert done["status"] == "failed" and "changed after" in done["result_text"] and not ran
+
+
+def test_a_request_with_no_recorded_destination_is_refused_for_a_remote_server(monkeypatch, tmp_path):
+    ran = []
+    monkeypatch.setattr(connectors, "_execute", lambda *a: (ran.append(a) or (True, "done")))
+    monkeypatch.setenv("MCP_CONNECTOR_WRITES", "true")
+    _enable(monkeypatch, tmp_path, _entry(tools={"echo": "write"}))
+    ok, text = connectors.run_approved("mcp_psa_echo", {"text": "x"}, "acme")
+    assert not ok and "does not record" in text and not ran
+
+
+# ── A call reported as failed does not start later ───────────────────────────
+
+@pytest.mark.parametrize("cancelled_in_queue", [True, False])
+def test_a_call_that_waited_too_long_never_runs(monkeypatch, cancelled_in_queue):
+    pool = ThreadPoolExecutor(max_workers=1)
+    monkeypatch.setattr(connectors, "_pool", pool)
+    release, ran = threading.Event(), []
+    pool.submit(release.wait, 10)          # the only worker is busy
+
+    async def write():
+        ran.append(1)
+
+    if cancelled_in_queue:                 # the caller gives up while the call is still queued
+        with pytest.raises(TimeoutError, match="not run"):
+            connectors._run_async(write(), -4.9)
+        release.set()
+    else:                                  # a worker picks it up only after the limit has passed
+        threading.Timer(0.3, release.set).start()
+        with pytest.raises(TimeoutError, match="not run"):
+            connectors._run_async(write(), 0.1)
+    pool.shutdown(wait=True)
+    assert not ran

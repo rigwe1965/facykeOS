@@ -46,6 +46,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -271,8 +272,26 @@ def _explain(exc: BaseException) -> str:
 
 
 def _run_async(coro, timeout: float):
-    """Run an SDK coroutine from sync code on its own loop in a worker thread (callers may already own a loop)."""
-    return _pool.submit(lambda: asyncio.run(asyncio.wait_for(coro, timeout))).result(timeout + 5)
+    """Run an SDK coroutine from sync code on its own loop in a worker thread (callers may already own a loop).
+    The time limit includes waiting for a free worker: a call reported as failed must not start afterwards."""
+    deadline = time.monotonic() + timeout
+    busy = "not run: every connector worker was busy"
+
+    def job():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            coro.close()
+            raise TimeoutError(busy)
+        return asyncio.run(asyncio.wait_for(coro, left))
+
+    future = _pool.submit(job)
+    try:
+        return future.result(timeout + 5)
+    except FutureTimeout:
+        if future.cancel():  # still queued: it will never start
+            coro.close()
+            raise TimeoutError(busy) from None
+        raise
 
 
 def _sdk():
@@ -468,6 +487,9 @@ def run_approved(tool_name: str, tool_input: dict, namespace: str, requested_for
         return False, "Refused: this tool is no longer configured as a write."
     if namespace not in server["namespaces"]:
         return False, f"Refused: connector '{name}' is no longer available to this client."
+    if "url" in server and not requested_for:     # queued before destinations were recorded
+        return False, (f"Refused: this request does not record where connector '{name}' pointed when it was made. "
+                       "Ask for the action again.")
     if requested_for and requested_for != destination(server):
         return False, (f"Refused: where connector '{name}' points, or how it signs in, changed after this was requested. "
                        "Ask for the action again.")

@@ -223,7 +223,7 @@ def decide(approval_id: str, approve: bool, username: str, user_id: str | None =
         ok, text = client_reports.run_action(existing["tool"], existing["tool_input"], existing["namespace"])
         return _finish(approval_id, "executed" if ok else "failed", text, username, user_id, ip, existing)
     from core.tools import connectors
-    # Requests stored before the column existed have no destination; they expire within APPROVALS_TTL_H.
+    # Requests stored before the column existed have no destination; run_approved refuses those for a remote server.
     pinned = {"requested_for": existing["destination"]} if existing.get("destination") else {}
     ok, text = connectors.run_approved(existing["tool_name"], existing["tool_input"], existing["namespace"], **pinned)
     return _finish(approval_id, "executed" if ok else "failed", text, username, user_id, ip, existing)
