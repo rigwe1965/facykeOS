@@ -70,6 +70,11 @@ def _restore_session_from_url() -> bool:
     return False
 
 
+# Backup codes from a set-up that also ended the session: shown before anything can call the API and clear them.
+from dashboard.components.two_step import render_codes_after_sign_out
+if render_codes_after_sign_out():
+    st.stop()
+
 # ── Session restore (page refresh) ───────────────────────────────────────────
 if not st.session_state.get("jwt_token"):
     _restore_session_from_url()

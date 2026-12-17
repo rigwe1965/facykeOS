@@ -48,6 +48,8 @@ supabase==2.7.4
 # Auth
 PyJWT>=2.10.1,<3.0.0
 bcrypt==4.2.0
+# Encrypts the two-step sign-in secrets at rest (core/two_step.py)
+cryptography>=44
 
 # Phase 13.1: Voice input (local Whisper — no API key needed)
 # Install separately if voice input desired:
